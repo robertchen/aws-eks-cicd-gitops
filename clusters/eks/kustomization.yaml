@@ -1,0 +1,8 @@
+# Child Applications synced by the root Application (created by Terraform,
+# terraform/argocd.tf). Add a new app = add a file here and list it below.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - monitoring-app.yaml
+  - nginx-app.yaml
+  - jenkins-app.yaml

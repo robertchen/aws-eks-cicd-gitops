@@ -1,0 +1,142 @@
+# kube-prometheus-stack: Prometheus Operator, Prometheus, Alertmanager, Grafana,
+# node-exporter, kube-state-metrics.
+#
+# All three UIs sit on the shared ALB under sub-paths (/grafana, /prometheus,
+# /alertmanager). The ALB itself, its allowed source IPs and its certificate come
+# from the "alb" IngressClass that Terraform creates, so nothing here is
+# cluster-specific.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.2.1 # pinned; newest on 2026-12-11
+    helm:
+      releaseName: monitoring
+      valuesObject:
+        # EKS runs the control plane for you: these targets can't be scraped and
+        # would only raise TargetDown alerts. kube-proxy binds metrics to 127.0.0.1.
+        kubeControllerManager:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeEtcd:
+          enabled: false
+        kubeProxy:
+          enabled: false
+
+        grafana:
+          enabled: true
+          persistence:
+            enabled: false
+          grafana.ini:
+            server:
+              root_url: "%(protocol)s://%(domain)s/grafana/"
+              serve_from_sub_path: true
+          ingress:
+            enabled: true
+            ingressClassName: alb
+            path: /grafana
+            pathType: Prefix
+            annotations:
+              alb.ingress.kubernetes.io/healthcheck-path: /grafana/api/health
+          readinessProbe:
+            httpGet:
+              path: /grafana/api/health
+              port: 3000
+          livenessProbe:
+            httpGet:
+              path: /grafana/api/health
+              port: 3000
+            initialDelaySeconds: 60
+            timeoutSeconds: 30
+            failureThreshold: 10
+          # Import community dashboards from grafana.com at startup.
+          dashboardProviders:
+            dashboardproviders.yaml:
+              apiVersion: 1
+              providers:
+                - name: jenkins
+                  orgId: 1
+                  folder: Jenkins
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/jenkins
+          dashboards:
+            jenkins:
+              # https://grafana.com/grafana/dashboards/9964 (needs the Jenkins Prometheus metrics plugin)
+              jenkins-performance-health:
+                gnetId: 9964
+                revision: 1
+                datasource:
+                  - name: DS_PROMETHEUS
+                    value: Prometheus
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+        prometheus:
+          enabled: true
+          ingress:
+            enabled: true
+            ingressClassName: alb
+            pathType: Prefix # paths default to routePrefix
+            annotations:
+              alb.ingress.kubernetes.io/healthcheck-path: /prometheus/-/healthy
+          prometheusSpec:
+            routePrefix: /prometheus
+            retention: 2d
+            # No storageSpec: data lives in an emptyDir and is lost when the pod
+            # moves. Fine for a lab that is destroyed every session, and it means
+            # no EBS volume to clean up.
+            resources:
+              requests:
+                cpu: 200m
+                memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 1536Mi
+
+        alertmanager:
+          enabled: true
+          ingress:
+            enabled: true
+            ingressClassName: alb
+            pathType: Prefix
+            annotations:
+              alb.ingress.kubernetes.io/healthcheck-path: /alertmanager/-/healthy
+          alertmanagerSpec:
+            routePrefix: /alertmanager
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+
+        prometheusOperator:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # the operator CRDs are too big for client-side apply

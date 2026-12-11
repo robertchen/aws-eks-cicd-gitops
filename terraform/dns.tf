@@ -53,7 +53,9 @@ resource "aws_acm_certificate_validation" "apps" {
   validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation : r.name]
 }
 
-# external-dns watches Ingress hosts and writes CNAMEs to the ALB in Cloudflare.
+# external-dns watches Ingress hosts (and the external-dns hostname annotation on
+# the Argo CD Ingress) and writes CNAMEs to the ALB in Cloudflare. txtOwnerId makes
+# it touch only records it created itself.
 # It reads its API token from a Kubernetes secret you create by hand (see README),
 # so the token never lands in Terraform state or in git.
 resource "helm_release" "external_dns" {
@@ -69,7 +71,7 @@ resource "helm_release" "external_dns" {
     provider      = { name = "cloudflare" }
     sources       = ["ingress"]
     domainFilters = [var.domain_name]
-    policy        = "upsert-only"
+    policy        = "sync" # also deletes records when an Ingress goes (destroy.sh relies on it)
     txtOwnerId    = var.cluster_name
     extraArgs = concat(
       ["--zone-id-filter=${var.cloudflare_zone_id}"],

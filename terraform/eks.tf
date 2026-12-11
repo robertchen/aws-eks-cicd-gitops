@@ -13,6 +13,11 @@ module "eks" {
   # Add more people with the module's `access_entries` input.
   enable_cluster_creator_admin_permissions = true
 
+  # Control plane logs are off by default for this disposable lab (cost, and a
+  # recreated cluster can collide with a log group EKS re-created after destroy).
+  enabled_log_types           = var.enable_control_plane_logs ? ["api", "audit", "authenticator"] : []
+  create_cloudwatch_log_group = var.enable_control_plane_logs
+
   vpc_id                   = module.vpc.vpc_id
   subnet_ids               = module.vpc.private_subnets
   control_plane_subnet_ids = module.vpc.private_subnets

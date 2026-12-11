@@ -1,0 +1,23 @@
+# The site root of the shared ALB: http://<alb>/
+# group.order 1000 makes this catch-all rule the LAST one on the ALB, so the
+# /argocd, /grafana, /prometheus, /alertmanager and /jenkins rules win.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nginx
+  namespace: demo
+  annotations:
+    alb.ingress.kubernetes.io/group.order: "1000"
+    alb.ingress.kubernetes.io/healthcheck-path: /
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nginx
+                port:
+                  number: 80

@@ -54,6 +54,26 @@ output "custom_domain_enabled" {
 }
 
 output "find_alb_hostname" {
-  description = "Run this after deploying an Ingress to get the ALB's public DNS name."
-  value       = "kubectl get ingress -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,ADDRESS:.status.loadBalancer.ingress[0].hostname"
+  description = "Prints the shared ALB's public DNS name (ready 2 to 3 minutes after the first Ingress)."
+  value       = "kubectl get ingress -n argocd argocd-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'"
+}
+
+output "alb_inbound_cidrs" {
+  description = "CIDRs allowed to reach the shared ALB."
+  value       = var.alb_inbound_cidrs
+}
+
+output "platform_hostname" {
+  description = "Hostname for the UIs in custom domain mode. Empty without a domain."
+  value       = local.platform_host
+}
+
+output "gitops_enabled" {
+  description = "Whether the Argo CD root Application exists."
+  value       = var.enable_gitops
+}
+
+output "urls" {
+  description = "Run this for the UI URLs and first-login passwords."
+  value       = "../scripts/urls.sh"
 }

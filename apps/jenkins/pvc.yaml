@@ -1,0 +1,16 @@
+# Jenkins home: jobs, plugins, credentials, config.
+# gp3 is the default StorageClass Terraform creates (terraform/storage.tf).
+# The EBS volume is made in the AZ of the node the pod lands on, and is deleted
+# with this PVC (reclaimPolicy Delete).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jenkins-home
+  namespace: jenkins
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 5Gi

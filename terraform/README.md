@@ -1,6 +1,9 @@
-# Terraform: VPC, EKS, ingress and DNS
+# Terraform: VPC, EKS, ingress, Argo CD and DNS
 
-Creates a new VPC and an Amazon EKS cluster with one managed node group and core add-ons.
+Creates a new VPC, an Amazon EKS cluster with one managed node group and core add-ons, the
+AWS Load Balancer Controller with one shared ALB for the whole cluster, a default gp3
+StorageClass, and Argo CD with a root Application. Argo CD then deploys everything in
+`../clusters/eks` (kube-prometheus-stack, nginx demo, Jenkins).
 
 ## What it creates
 
@@ -8,7 +11,9 @@ Creates a new VPC and an Amazon EKS cluster with one managed node group and core
 |---|---|
 | `vpc.tf` | VPC across 3 AZs, private subnets (/20) for nodes and pods, public subnets (/24) for load balancers, internet gateway, NAT gateway, subnet tags for the AWS Load Balancer Controller |
 | `eks.tf` | EKS control plane (cluster IAM role, security groups, KMS secret encryption, OIDC provider, created by the module), managed node group on Amazon Linux 2023 with encrypted gp3 disks, add-ons `vpc-cni`, `kube-proxy`, `coredns`, `eks-pod-identity-agent`, `aws-ebs-csi-driver` and the EBS CSI IAM role through Pod Identity |
-| `lb-controller.tf` | AWS Load Balancer Controller (Helm chart, 2 replicas) with its IAM role through Pod Identity. Apps get an ALB by creating an `Ingress` with `ingressClassName: alb`, no Envoy or NGINX needed |
+| `lb-controller.tf` | AWS Load Balancer Controller (Helm chart) with its IAM role through Pod Identity, plus the `alb` IngressClass and IngressClassParams: one IngressGroup (one ALB), internet-facing, target type ip, `alb_inbound_cidrs`, and the ACM certificate in custom domain mode. Apps only set `ingressClassName: alb` |
+| `storage.tf` | Default `gp3` StorageClass (encrypted, WaitForFirstConsumer, volumes tagged `eks-cluster=<cluster_name>` for cleanup) |
+| `argocd.tf` | Argo CD Helm release (served at `/argocd`, dex and notifications off), its Ingress, and the root Application (argocd-apps chart) pointing at `gitops_repo_url` / `gitops_path` |
 | `dns.tf` | Cloudflare DNS instead of Route 53: wildcard ACM certificate validated through Cloudflare CNAMEs, and external-dns writing app hostnames to Cloudflare. Only created with `enable_custom_domain = true` |
 | `outputs.tf` | Cluster name, endpoint, CA data, OIDC URL, VPC and subnet IDs, and a ready-made `aws eks update-kubeconfig` command |
 
@@ -22,10 +27,12 @@ Every default marked `# GUESS` in `variables.tf` is a placeholder. The ones that
 - **cluster_name**: `demo-eks`
 - **kubernetes_version**: `1.36` (1.35, 1.36 and 1.37 are in EKS standard support as of December 2026)
 - **vpc_cidr**: `10.0.0.0/16` (must not overlap any network you peer or VPN with)
-- **Nodes**: 2 to 4 `t3.large` on-demand, 50 GiB disk
+- **Nodes**: 2 `m7i-flex.large` on-demand (min 1, max 3), 30 GiB disk. Free-tier eligible for accounts created on or after 2025-07-15; see the main README
+- **alb_inbound_cidrs**: required. `../scripts/up.sh` sets it to your public IP if you don't
+- **gitops_repo_url**: `https://github.com/robertchen/aws-eks-cicd-gitops.git`, branch `main`, path `clusters/eks`. Push before applying
 - **single_nat_gateway**: `true` to save cost. Set `false` for production so each AZ has its own NAT.
 - **endpoint_public_access_cidrs**: `0.0.0.0/0`. Narrow it to your own IP range.
-- **lb_controller_chart_version**: `1.16.0`
+- **Chart versions**: Load Balancer Controller `3.7.1`, Argo CD `10.20.9`, argocd-apps `2.0.10` (newest on 2026-12-11)
 - **State backend**: local by default. An S3 backend template is commented out in `versions.tf`.
 
 ## Without a domain (default)
@@ -33,19 +40,18 @@ Every default marked `# GUESS` in `variables.tf` is a placeholder. The ones that
 `enable_custom_domain = false` is the default. Terraform then skips the ACM certificate, the
 Cloudflare records and external-dns, and needs no Cloudflare token. Apps are reached over plain
 HTTP on the ALB's AWS hostname, for example
-`http://k8s-demo-0123456789.us-east-2.elb.amazonaws.com/app1`.
+`http://k8s-platform-0123456789.us-east-2.elb.amazonaws.com/grafana`.
 
 ACM can't help here: it only issues certificates for public domains you can prove you own, so
 `localhost` or a made-up local name won't work. For HTTPS, register a domain (a few dollars a
 year) and switch on the mode below.
 
-Try it with the sample apps, which share one ALB through an IngressGroup:
+A manually applied Ingress lands on the same ALB:
 
 ```bash
 kubectl apply -f ../k8s/examples/sample-apps.yaml
-kubectl get ingress -n demo      # ADDRESS is the ALB DNS name, ready in 2 to 3 minutes
-curl http://<ADDRESS>/app1       # hello from app1
-curl http://<ADDRESS>/app2       # hello from app2
+kubectl get ingress -n demo-manual   # same ADDRESS as the Argo CD apps
+curl http://<ADDRESS>/app1           # hello from app1
 ```
 
 ## With a domain on Cloudflare
@@ -58,7 +64,7 @@ You can switch this on later; the cluster is not rebuilt.
 4. After the first apply, give external-dns the token:
    `kubectl -n kube-system create secret generic cloudflare-api-token --from-literal=apiToken=$CLOUDFLARE_API_TOKEN`
    then `kubectl -n kube-system rollout restart deploy/external-dns`.
-5. On your Ingresses, add a `host:` and the HTTPS annotations shown commented out in `k8s/examples/sample-apps.yaml`, with the `acm_certificate_arn` output as the certificate.
+5. Nothing to change in the manifests: the certificate is set on the `alb` IngressClassParams, so the shared ALB's listener becomes HTTPS:443, and external-dns points `platform.<domain>` (from `platform_subdomain`) at it. Open `https://platform.<domain>/argocd`. external-dns runs with `policy: sync`, so the record is removed again when the Ingress is deleted.
 
 `cloudflare_proxied = false` (default) means Cloudflare only answers DNS and users connect straight to the ALB. If you turn the proxy on, set Cloudflare SSL/TLS mode to **Full (strict)** so traffic stays encrypted and the ACM certificate is checked, and consider limiting the ALB security group to Cloudflare's IP ranges.
 
@@ -71,12 +77,14 @@ You can switch this on later; the cluster is not rebuilt.
 
 ## Plan and apply
 
+`../scripts/up.sh` does all of this. By hand:
+
 ```bash
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then edit the values
+cp terraform.tfvars.example terraform.tfvars   # then edit the values, incl. alb_inbound_cidrs
 terraform init
 terraform plan -out=eks.tfplan
-terraform apply eks.tfplan                      # takes roughly 15 to 20 minutes
+terraform apply eks.tfplan                      # takes roughly 20 minutes
 ```
 
 Then connect kubectl:
@@ -90,42 +98,31 @@ Whoever runs `apply` gets cluster-admin automatically. To give other IAM users o
 
 ## Cost
 
-Rough on-demand prices in `us-east-2`, December 2026, with the default settings. Check the
-[EKS](https://aws.amazon.com/eks/pricing/), [EC2](https://aws.amazon.com/ec2/pricing/on-demand/),
-[VPC/NAT](https://aws.amazon.com/vpc/pricing/) and [ELB](https://aws.amazon.com/elasticloadbalancing/pricing/)
-pricing pages before relying on them.
-
-| Item | Per hour |
-|---|---|
-| EKS control plane | $0.10 |
-| 2 x `t3.large` nodes | $0.17 |
-| NAT gateway (plus $0.045 per GB through it) | $0.045 |
-| Public IPv4 address on the NAT gateway | $0.005 |
-| 2 x 50 GiB gp3 node disks | $0.01 |
-| **Platform total** | **about $0.33** |
-| Shared ALB, once an Ingress exists (plus LCUs and its public IPs) | about $0.04 |
-
-That is roughly $1.50 for a 4-hour lab session, but about $270 a month if left running. Nothing
-here is free-tier eligible, so treat the cluster as disposable: create it when you need it and
-destroy it when you stop. Route 53 is not used, and Cloudflare DNS is free.
+About $0.39 an hour with the defaults (EKS control plane, 2 x m7i-flex.large, NAT gateway,
+shared ALB). Breakdown and free-tier notes in the [main README](../README.md#cost).
 
 ## Tear down
 
-Use `../scripts/down.sh`. It removes the load balancers and EBS volumes that Kubernetes created,
-runs `terraform destroy`, and reports leftovers. To do it by hand:
+Use `../scripts/destroy.sh`, not `terraform destroy` on its own. It deletes the Argo CD
+Applications with a cascade first (so Argo CD removes the Ingresses and PVCs it created and
+nothing re-syncs them), waits for the ALB and EBS volumes to go, destroys the cluster, sweeps
+anything left in the VPC, destroys the VPC, and reports leftovers. The main README explains
+each step.
 
-```bash
-terraform destroy
-```
-
-Delete every `Ingress` (for the demo: `kubectl delete -f ../k8s/examples/sample-apps.yaml`) and `LoadBalancer` service and PVCs first, because the load balancers and EBS volumes they create are not tracked by Terraform and can block VPC deletion.
+A plain `terraform destroy` still removes Argo CD's own Ingress before the controller (it
+depends on it), but it uninstalls Argo CD and the controller while the apps' Ingresses and
+PVCs still exist. Their ALB rules, target groups, security groups and EBS volumes are then
+orphaned and the VPC deletion hangs on them.
 
 ## Validation
 
-`terraform fmt -check` and `terraform validate` pass with Terraform 1.17, AWS provider 6.75,
-Helm provider 3.3, Cloudflare provider 5.30, `vpc` 6.9, `eks` 21.30 and `eks-pod-identity` 2.12.
-The GitHub Actions workflow repeats these checks on every pull request. No `plan` or `apply`
-has been run against an AWS account yet.
+The first version passed `terraform fmt -check` and `terraform validate` with Terraform 1.17,
+AWS provider 6.75, Helm provider 3.3, Cloudflare provider 5.30, `vpc` 6.9, `eks` 21.30 and
+`eks-pod-identity` 2.12. The Argo CD, storage and shared-ALB changes (December 2026) have not
+been through `terraform validate` yet: run `terraform init -upgrade && terraform fmt -recursive
+&& terraform validate` once (this adds the Kubernetes provider to the lock file). The GitHub
+Actions workflow repeats these checks on every pull request. No `plan` or `apply` has been run
+against an AWS account yet.
 
 Commit the `.terraform.lock.hcl` file that `terraform init` creates, so everyone uses the same
 provider builds. To add checksums for other platforms run

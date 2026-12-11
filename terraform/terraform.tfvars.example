@@ -1,6 +1,6 @@
-# Copy to terraform.tfvars and edit. Every value here is a guess to confirm.
+# Copy to terraform.tfvars and edit. Values marked GUESS are placeholders to confirm.
 region             = "us-east-2"
-cluster_name       = "demo-eks"
+cluster_name       = "demo-eks" # GUESS
 kubernetes_version = "1.36"
 
 vpc_cidr           = "10.0.0.0/16"
@@ -8,26 +8,43 @@ az_count           = 3
 single_nat_gateway = true
 
 endpoint_public_access       = true
-endpoint_public_access_cidrs = ["203.0.113.0/24"] # replace with your IP range
+endpoint_public_access_cidrs = ["203.0.113.0/24"] # GUESS: replace with your IP range
 
-node_instance_types = ["t3.large"]
+# Free-tier eligible for accounts created on or after 2025-07-15.
+# 2 x m7i-flex.large (2 vCPU, 8 GiB each) fits Argo CD + monitoring + Jenkins.
+node_instance_types = ["m7i-flex.large"]
 node_capacity_type  = "ON_DEMAND"
-node_disk_size      = 50
-node_min_size       = 2
-node_max_size       = 4
+node_disk_size      = 30
+node_min_size       = 1
+node_max_size       = 3
 node_desired_size   = 2
+
+enable_control_plane_logs = false
 
 tags = {
   Project   = "AWS_EKS"
   ManagedBy = "terraform"
 }
 
+# Shared ALB. Leave alb_inbound_cidrs out and scripts/up.sh writes your current
+# public IP to alb-cidrs.auto.tfvars. Set it here to pin it yourself.
+# alb_inbound_cidrs = ["198.51.100.7/32"]
+alb_group_name              = "platform"
+lb_controller_chart_version = "3.7.1"
+
+# Argo CD and GitOps. Push this repo (clusters/eks and apps/) before up.sh.
+enable_gitops             = true
+gitops_repo_url           = "https://github.com/robertchen/aws-eks-cicd-gitops.git"
+gitops_revision           = "main"
+gitops_path               = "clusters/eks"
+argocd_chart_version      = "10.20.9"
+argocd_apps_chart_version = "2.0.10"
+
 # Custom domain on Cloudflare. Leave enable_custom_domain = false until you own a
-# domain: apps are then reached over HTTP on the ALB's *.elb.amazonaws.com name.
+# domain: the UIs are then reached over HTTP on the ALB's *.elb.amazonaws.com name.
 enable_custom_domain       = false
 domain_name                = "" # e.g. "example.com"
 cloudflare_zone_id         = ""
 cloudflare_proxied         = false
+platform_subdomain         = "platform" # -> https://platform.example.com/grafana
 external_dns_chart_version = "1.19.0"
-
-lb_controller_chart_version = "1.16.0"

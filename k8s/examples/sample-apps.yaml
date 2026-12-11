@@ -1,21 +1,24 @@
-# Two demo apps behind ONE shared internet-facing ALB, routed by path.
-# Works without a domain: open http://<ALB DNS name>/app1 and /app2.
+# Manual example, outside GitOps: two apps added by hand to the SAME shared ALB
+# that Argo CD's apps use. Open http://<ALB DNS name>/app1 and /app2.
 #
 #   kubectl apply -f k8s/examples/sample-apps.yaml
-#   kubectl get ingress -n demo        # ADDRESS column = ALB DNS name (allow 2-3 min)
+#   kubectl get ingress -n demo-manual   # ADDRESS column = ALB DNS name
 #
-# Every Ingress with the same alb.ingress.kubernetes.io/group.name shares one ALB,
-# so you pay for a single load balancer no matter how many apps you add.
+# Every Ingress with ingressClassName: alb joins the IngressGroup set in the
+# "alb" IngressClassParams (terraform/lb-controller.tf), so the whole cluster pays
+# for one load balancer. The allowed source IPs and, with a domain, the HTTPS
+# certificate also come from there, so no ALB annotations are needed here.
+# scripts/destroy.sh removes manually created Ingresses like these too.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: demo
+  name: demo-manual
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: app1
-  namespace: demo
+  namespace: demo-manual
 spec:
   replicas: 2
   selector:
@@ -38,7 +41,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: app1
-  namespace: demo
+  namespace: demo-manual
 spec:
   selector: { app: app1 }
   ports:
@@ -49,7 +52,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: app2
-  namespace: demo
+  namespace: demo-manual
 spec:
   replicas: 2
   selector:
@@ -72,7 +75,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: app2
-  namespace: demo
+  namespace: demo-manual
 spec:
   selector: { app: app2 }
   ports:
@@ -83,20 +86,13 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: app1
-  namespace: demo
+  namespace: demo-manual
   annotations:
-    alb.ingress.kubernetes.io/group.name: demo        # shared ALB
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /
-    # --- With enable_custom_domain = true, switch to HTTPS on your own host: ---
-    # alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
-    # alb.ingress.kubernetes.io/ssl-redirect: "443"
-    # alb.ingress.kubernetes.io/certificate-arn: <terraform output acm_certificate_arn>
 spec:
   ingressClassName: alb
   rules:
-    - http:                          # with a domain, add: host: app1.example.com
+    - http:
         paths:
           - path: /app1
             pathType: Prefix
@@ -107,11 +103,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: app2
-  namespace: demo
+  namespace: demo-manual
   annotations:
-    alb.ingress.kubernetes.io/group.name: demo
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /
 spec:
   ingressClassName: alb
