@@ -1,8 +1,10 @@
 # DNS on Cloudflare (free plan) instead of Route 53.
-# Everything here is skipped while var.domain_name is empty.
+# Everything here is skipped unless var.enable_custom_domain is true. With it off,
+# no domain and no Cloudflare token are needed: apps are served over HTTP on the
+# ALB's own *.elb.amazonaws.com name.
 
 locals {
-  dns_enabled = var.domain_name != ""
+  dns_enabled = var.enable_custom_domain
 }
 
 # Wildcard ACM certificate for the ALB, validated with CNAME records in Cloudflare.
@@ -15,6 +17,11 @@ resource "aws_acm_certificate" "apps" {
 
   lifecycle {
     create_before_destroy = true
+
+    precondition {
+      condition     = var.domain_name != "" && var.cloudflare_zone_id != ""
+      error_message = "enable_custom_domain = true needs domain_name and cloudflare_zone_id to be set."
+    }
   }
 }
 

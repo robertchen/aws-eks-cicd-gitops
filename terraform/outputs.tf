@@ -44,6 +44,16 @@ output "configure_kubectl" {
 }
 
 output "acm_certificate_arn" {
-  description = "Wildcard certificate for the ALB. Empty when domain_name is not set."
+  description = "Wildcard certificate for the ALB. Null when enable_custom_domain is false."
   value       = local.dns_enabled ? aws_acm_certificate_validation.apps[0].certificate_arn : null
+}
+
+output "custom_domain_enabled" {
+  description = "Whether ACM and external-dns on Cloudflare are active."
+  value       = local.dns_enabled
+}
+
+output "find_alb_hostname" {
+  description = "Run this after deploying an Ingress to get the ALB's public DNS name."
+  value       = "kubectl get ingress -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,ADDRESS:.status.loadBalancer.ingress[0].hostname"
 }

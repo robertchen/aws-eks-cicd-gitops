@@ -22,9 +22,12 @@ tags = {
   ManagedBy = "terraform"
 }
 
-# Cloudflare DNS (leave domain_name empty to skip)
-domain_name                 = "example.com"
-cloudflare_zone_id          = "0123456789abcdef0123456789abcdef"
-cloudflare_proxied          = false
-external_dns_chart_version  = "1.19.0"
+# Custom domain on Cloudflare. Leave enable_custom_domain = false until you own a
+# domain: apps are then reached over HTTP on the ALB's *.elb.amazonaws.com name.
+enable_custom_domain       = false
+domain_name                = "" # e.g. "example.com"
+cloudflare_zone_id         = ""
+cloudflare_proxied         = false
+external_dns_chart_version = "1.19.0"
+
 lb_controller_chart_version = "1.16.0"

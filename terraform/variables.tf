@@ -96,14 +96,20 @@ variable "lb_controller_chart_version" {
   default     = "1.16.0" # GUESS: check https://github.com/aws/eks-charts for the newest
 }
 
+variable "enable_custom_domain" {
+  description = "true = issue an ACM certificate and run external-dns for domain_name on Cloudflare (HTTPS on your own hostnames). false = no domain needed; apps are reached over HTTP on the ALB's own DNS name."
+  type        = bool
+  default     = false
+}
+
 variable "domain_name" {
-  description = "Cloudflare-managed domain for app hostnames, e.g. example.com. Leave empty to skip the ACM certificate and external-dns."
+  description = "Cloudflare-managed domain for app hostnames, e.g. example.com. Required when enable_custom_domain is true."
   type        = string
-  default     = "" # ASK: your domain
+  default     = ""
 }
 
 variable "cloudflare_zone_id" {
-  description = "Cloudflare zone ID of domain_name (Cloudflare dashboard, domain Overview page, right-hand column)."
+  description = "Cloudflare zone ID of domain_name (Cloudflare dashboard, domain Overview page, right-hand column). Required when enable_custom_domain is true."
   type        = string
   default     = ""
 }

@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - "terraform/**"
+      - "scripts/**"
+      - "k8s/**"
       - ".github/workflows/terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "terraform/**"
+      - "scripts/**"
+      - "k8s/**"
       - ".github/workflows/terraform-ci.yml"
 
 permissions:
@@ -34,3 +38,15 @@ jobs:
 
       - name: terraform validate
         run: terraform validate
+
+  lint-scripts:
+    name: shellcheck and manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+      - name: YAML parses
+        run: python3 -c "import sys, yaml; [list(yaml.safe_load_all(open(f))) for f in sys.argv[1:]]" k8s/examples/*.yaml
