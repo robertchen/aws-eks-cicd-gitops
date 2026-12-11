@@ -1,0 +1,33 @@
+# Terraform working files and state (state can contain secrets)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Variable files hold account-specific values; only the example is committed
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# Credentials and local config
+.env
+.env.*
+*.pem
+*.key
+kubeconfig*
+.aws/
+
+# OS and editor clutter
+.DS_Store
+.idea/
+.vscode/
+*.swp
